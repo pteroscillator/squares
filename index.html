@@ -446,34 +446,39 @@
                     if (navigator.audioSession) navigator.audioSession.type = 'playback';
                 } catch (e) {}
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                audioCtx.onstatechange = playPendingTone;
             }
-            if (audioCtx.state === 'suspended') {
-                audioCtx.resume();
+            // 'suspended', or 'interrupted' on iOS (call, lock screen)
+            if (audioCtx.state !== 'running') {
+                audioCtx.resume().catch(function() {});
             }
         }
 
-        // Any first click, tap or key unlocks the audio (capture: runs before the grid handlers)
-        ['pointerdown', 'touchstart', 'keydown'].forEach(function(type) {
+        // iOS allows sound only once the finger lifts: the first touched square plays then
+        let pendingTone = null;
+
+        function playPendingTone() {
+            if (!pendingTone || audioCtx.state !== 'running') return;
+            playTone(pendingTone.row, pendingTone.col);
+            pendingTone = null;
+        }
+
+        // Any click, tap or key unlocks the audio. Not touchstart or pointerdown: iOS ignores them
+        ['mousedown', 'pointerup', 'touchend', 'click', 'keydown'].forEach(function(type) {
             document.addEventListener(type, ensureAudio, { capture: true, passive: true });
         });
 
         // Control values (hardcoded frequency range)
         const minFreq = 50;
         const maxFreq = 10000;
-        let greyLevel = 0;
-        let whiteLevel = 164;
         let ballSpeed = 5;
-        let isMuted = true;
         let isRunning = false;
-        let isBallActive = false;
-        let speedIncrement = 2; // Speed increase per spacebar press
 
         // Reverb parameters
         let reverbEnabled = false;
         let reverbMix = 0.35; // 0-1 (35% wet)
         let reverbDecay = 6.1; // seconds
         let reverbSize = 10; // 1-10
-        let reverbDamping = 0; // 0-1 (not used yet)
 
         // Squares grid
         const squareSize = 12;
@@ -482,7 +487,7 @@
         let squares = [];
 
         // Matter.js setup
-        const { Engine, Render, Runner, Bodies, World, Body } = Matter;
+        const { Engine, Runner, Bodies, World, Body } = Matter;
 
         const engine = Engine.create({
             enableSleeping: false
@@ -552,7 +557,7 @@
 
         World.add(world, ball);
 
-        // Shared function to calculate frequency for a square
+        // Random frequency for a square: the higher the row, the wider the range
         function calculateFrequency(row) {
             const rowRatio = 1 - (row / rows);
             const rowMaxFreq = minFreq + (rowRatio * (maxFreq - minFreq));
@@ -560,22 +565,17 @@
             return absoluteMin + Math.random() * (rowMaxFreq - absoluteMin);
         }
 
-        // Shared function to activate a square
-        function activateSquareByElement(element, row, col) {
-            element.classList.add('active');
-            // No sound before the first click, tap or key (browsers block it)
-            if (!audioCtx || audioCtx.state !== 'running') return;
-
-            const pan = (col / cols) * 2 - 1;
-            const freq = calculateFrequency(row);
-            playSoundDirect(pan, freq);
-        }
+        // Square under the ball, and square under each finger (by touch identifier)
+        let currentActiveIndex = -1;
+        const touchedSquares = new Map();
 
         // Create squares grid
         function createSquaresGrid() {
             const grid = document.getElementById('squares-grid');
             grid.innerHTML = '';
             squares = [];
+            currentActiveIndex = -1;
+            touchedSquares.clear();
 
             for (let row = 0; row < rows; row++) {
                 for (let col = 0; col < cols; col++) {
@@ -617,7 +617,7 @@
 
             // Create delay taps with varying times based on room size
             for (let i = 0; i < numTaps; i++) {
-                const delay = audioCtx.createDelay(10);
+                const delay = audioCtx.createDelay(0.5); // longest tap: 0.39s
                 const gain = audioCtx.createGain();
 
                 // Delay times spread out based on room size
@@ -635,8 +635,13 @@
             return { delays, gains, dryGain, wetGain, reverbOutput };
         }
 
-        // Play sound directly (for cursor interaction, bypasses mute/running checks)
-        function playSoundDirect(pan, freq) {
+        // One short tone for a square (ball, mouse or finger)
+        function playTone(row, col) {
+            // Nothing while the audio is locked or interrupted: the tones would pile up and play all at once
+            if (!audioCtx || audioCtx.state !== 'running') return;
+
+            const pan = (col / cols) * 2 - 1;
+            const freq = calculateFrequency(row);
             const duration = 0.15;
             const fadeTime = 0.02;
 
@@ -684,80 +689,15 @@
 
             oscillator.start(audioCtx.currentTime);
             oscillator.stop(audioCtx.currentTime + duration);
-
-            return freq;
         }
-
-        // Play sound with reverb (for ball interaction, checks mute/running state)
-        function playSound(pan, freq) {
-            if (isMuted || !isRunning || !audioCtx) return freq;
-
-            const duration = 0.15;
-            const fadeTime = 0.02;
-
-            const oscillator = audioCtx.createOscillator();
-            const gainNode = audioCtx.createGain();
-            const panNode = audioCtx.createStereoPanner();
-
-            oscillator.type = 'sine';
-            oscillator.frequency.value = freq;
-
-            panNode.pan.value = pan;
-
-            gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
-            gainNode.gain.linearRampToValueAtTime(0.15, audioCtx.currentTime + fadeTime);
-            gainNode.gain.linearRampToValueAtTime(0, audioCtx.currentTime + duration);
-
-            oscillator.connect(gainNode);
-
-            if (reverbEnabled) {
-                // Create reverb for this sound
-                const reverb = createReverb();
-
-                // Dry path
-                reverb.dryGain.gain.value = 1 - reverbMix;
-                gainNode.connect(reverb.dryGain);
-                reverb.dryGain.connect(panNode);
-
-                // Wet path - connect to all delay taps
-                reverb.wetGain.gain.value = reverbMix;
-                gainNode.connect(reverb.wetGain);
-
-                reverb.delays.forEach((delay, i) => {
-                    reverb.wetGain.connect(delay);
-                    delay.connect(reverb.gains[i]);
-                    reverb.gains[i].connect(reverb.reverbOutput);
-                });
-
-                reverb.reverbOutput.connect(panNode);
-            } else {
-                // No reverb, direct connection
-                gainNode.connect(panNode);
-            }
-
-            panNode.connect(audioCtx.destination);
-
-            oscillator.start(audioCtx.currentTime);
-            oscillator.stop(audioCtx.currentTime + duration);
-
-            return freq;
-        }
-
-        // Track active square
-        let currentActiveIndex = -1;
-
-        // Track touch position for continuous touch activation
-        let isTouching = false;
-        let lastTouchedSquare = null;
 
         // Event delegation for mouse events
         const grid = document.getElementById('squares-grid');
 
         grid.addEventListener('mouseenter', (e) => {
             if (e.target.classList.contains('square')) {
-                const row = parseInt(e.target.dataset.row);
-                const col = parseInt(e.target.dataset.col);
-                activateSquareByElement(e.target, row, col);
+                e.target.classList.add('active');
+                playTone(parseInt(e.target.dataset.row), parseInt(e.target.dataset.col));
             }
         }, true);
 
@@ -767,49 +707,59 @@
             }
         }, true);
 
-        // Event delegation for touch events
-        grid.addEventListener('touchstart', (e) => {
-            if (e.target.classList.contains('square')) {
-                e.preventDefault();
-                isTouching = true;
-                lastTouchedSquare = e.target;
-                const row = parseInt(e.target.dataset.row);
-                const col = parseInt(e.target.dataset.col);
-                activateSquareByElement(e.target, row, col);
-            }
-        }, { passive: false });
+        // Touch: each finger lights and plays its own square
+        function touchSquare(id, square) {
+            releaseTouch(id);
+            touchedSquares.set(id, square);
+            square.classList.add('active');
 
-        // Handle touch move for dragging across squares
-        function handleTouchMove(e) {
-            if (!isTouching) return;
-
-            e.preventDefault();
-            const touch = e.touches[0];
-            const element = document.elementFromPoint(touch.clientX, touch.clientY);
-
-            if (element && element.classList.contains('square') && element !== lastTouchedSquare) {
-                // Deactivate previous square
-                if (lastTouchedSquare) {
-                    lastTouchedSquare.classList.remove('active');
-                }
-
-                // Activate new square using data attributes
-                const row = parseInt(element.dataset.row);
-                const col = parseInt(element.dataset.col);
-                activateSquareByElement(element, row, col);
-                lastTouchedSquare = element;
+            const row = parseInt(square.dataset.row);
+            const col = parseInt(square.dataset.col);
+            if (audioCtx && audioCtx.state === 'running') {
+                playTone(row, col);
+            } else {
+                pendingTone = { row, col };
             }
         }
 
-        // Global touch event listeners for dragging
-        document.addEventListener('touchmove', handleTouchMove, { passive: false });
+        function releaseTouch(id) {
+            const square = touchedSquares.get(id);
+            if (!square) return;
+            square.classList.remove('active');
+            touchedSquares.delete(id);
+        }
 
-        document.addEventListener('touchend', () => {
-            isTouching = false;
-            if (lastTouchedSquare) {
-                lastTouchedSquare.classList.remove('active');
-                lastTouchedSquare = null;
+        grid.addEventListener('touchstart', (e) => {
+            e.preventDefault(); // no emulated mouse events, so no click either: close the panel here
+            if (!panel.hidden) setPanel(false);
+
+            for (const touch of e.changedTouches) {
+                if (touch.target.classList.contains('square')) {
+                    touchSquare(touch.identifier, touch.target);
+                }
             }
+        }, { passive: false });
+
+        document.addEventListener('touchmove', (e) => {
+            for (const touch of e.changedTouches) {
+                if (!touchedSquares.has(touch.identifier)) continue;
+                e.preventDefault();
+
+                const element = document.elementFromPoint(touch.clientX, touch.clientY);
+                if (element && element.classList.contains('square') && element !== touchedSquares.get(touch.identifier)) {
+                    touchSquare(touch.identifier, element);
+                }
+            }
+        }, { passive: false });
+
+        document.addEventListener('touchend', (e) => {
+            for (const touch of e.changedTouches) releaseTouch(touch.identifier);
+        });
+
+        // iOS took the touch over (system gesture, call)
+        document.addEventListener('touchcancel', (e) => {
+            for (const touch of e.changedTouches) releaseTouch(touch.identifier);
+            pendingTone = null;
         });
 
         // Control handlers
@@ -862,16 +812,10 @@
         });
         runner.enabled = false; // Start paused
 
-        // Animation loop references
-        let ballAnimationId = null;
-        let speedAnimationId = null;
-
-        // Modified update functions to check running state
+        // Light and play the square under the ball
         function updateBallPosition() {
-            if (!isRunning || !isBallActive) {
-                ballAnimationId = requestAnimationFrame(updateBallPosition);
-                return;
-            }
+            requestAnimationFrame(updateBallPosition);
+            if (!isRunning) return;
 
             const ballX = ball.position.x;
             const ballY = ball.position.y;
@@ -891,21 +835,13 @@
                     squareData.element.classList.add('active');
                     currentActiveIndex = index;
 
-                    const pan = (col / cols) * 2 - 1;
-                    const rowRatio = 1 - (row / rows);
-                    const rowMaxFreq = minFreq + (rowRatio * (maxFreq - minFreq));
-                    const absoluteMin = 50;
-                    const randomFreq = absoluteMin + Math.random() * (rowMaxFreq - absoluteMin);
-
-                    playSound(pan, randomFreq);
+                    playTone(row, col);
                 }
             }
-
-            ballAnimationId = requestAnimationFrame(updateBallPosition);
         }
 
         function maintainSpeed() {
-            if (isRunning && isBallActive) {
+            if (isRunning) {
                 const speed = Math.sqrt(ball.velocity.x ** 2 + ball.velocity.y ** 2);
 
                 if (speed > 0 && Math.abs(speed - ballSpeed) > 0.1) {
@@ -917,7 +853,7 @@
                 }
             }
 
-            speedAnimationId = requestAnimationFrame(maintainSpeed);
+            requestAnimationFrame(maintainSpeed);
         }
 
         // Start/Stop everything
@@ -927,14 +863,11 @@
 
             if (isRunning) {
                 ensureAudio();
-                isMuted = false;
-                isBallActive = true;
                 runner.enabled = true;
                 btn.textContent = 'Stop';
                 btn.classList.add('active');
             } else {
                 runner.enabled = false;
-                isBallActive = false;
                 if (currentActiveIndex >= 0 && squares[currentActiveIndex]) {
                     squares[currentActiveIndex].element.classList.remove('active');
                     currentActiveIndex = -1;
@@ -960,15 +893,18 @@
             if (e.code === 'Space') e.preventDefault();
         });
 
+        // Back on the page (after a call or the lock screen on iOS) with the audio stopped: show Start again
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState !== 'visible' || !isRunning || !audioCtx) return;
+            if (audioCtx.state !== 'running') toggleStartStop();
+        });
+
         // Start Matter.js runner once (it will be enabled/disabled via runner.enabled)
         Runner.run(runner, engine);
 
         // Start animation loops (they check running state internally)
         updateBallPosition();
         maintainSpeed();
-
-        // Initialize
-        createSquaresGrid();
 
         // Initialize slider display values
         document.getElementById('speedValue').textContent = ballSpeed;
@@ -1013,11 +949,17 @@
             }
         });
 
-        // Resize handler
+        // Resize: rebuild once the size has settled
+        let resizeTimer = null;
+
         window.addEventListener('resize', () => {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(resizeBoard, 150);
+        });
+
+        function resizeBoard() {
             ({ width: canvasWidth, height: canvasHeight } = updateCanvasSize());
             createSquaresGrid();
-            currentActiveIndex = -1;
 
             // Walls at the new size, ball back to the centre if it is now outside
             World.remove(world, walls);
@@ -1027,7 +969,7 @@
             if (x < radius || x > canvasWidth - radius || y < radius || y > canvasHeight - radius) {
                 Body.setPosition(ball, { x: canvasWidth / 2, y: canvasHeight / 2 });
             }
-        });
+        }
     </script>
 </body>
 </html>
