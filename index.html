@@ -117,7 +117,7 @@
             color: var(--border-hover);
             cursor: pointer;
             line-height: 0;
-            transition: color 0.3s;
+            transition: none; /* buttons never fade */
         }
 
         .menu-btn:hover,
@@ -147,7 +147,8 @@
             gap: 16px;
         }
 
-        .panel[hidden] {
+        .panel[hidden],
+        .panel-section[hidden] {
             display: none;
         }
 
@@ -159,12 +160,17 @@
             background: var(--border);
         }
 
+        .qr-link {
+            display: block;
+            width: 160px;
+            margin: 0 auto;
+            flex-shrink: 0;
+        }
+
         .qr {
             display: block;
             width: 160px;
             height: 160px;
-            margin: 0 auto;
-            flex-shrink: 0;
         }
 
         .about {
@@ -176,8 +182,9 @@
             color: var(--text-dim);
         }
 
-        .version {
+        .credit {
             font-size: 11px;
+            line-height: 1.5;
             text-align: center;
             color: var(--text-dim);
         }
@@ -201,7 +208,7 @@
             text-decoration: none;
             text-align: center;
             cursor: pointer;
-            transition: all 0.3s;
+            transition: none; /* buttons never fade */
         }
 
         .btn {
@@ -252,6 +259,13 @@
 
         .panel .btn {
             width: 100%;
+        }
+
+        /* a link does not centre its text in height, a button does */
+        .panel a.btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
 
         input[type="range"] {
@@ -413,6 +427,15 @@
             display: flex;
             flex-direction: column;
         }
+
+        .with-button {
+            align-items: center;
+        }
+
+        .with-button .btn-small {
+            width: 44px; /* the same for On and Off */
+            margin: -6px 0;
+        }
     </style>
 </head>
 <body>
@@ -429,42 +452,35 @@
     </header>
 
     <div class="panel" id="panel" hidden>
-        <img src="pteroscillator-QRcode.svg" class="qr" width="160" height="160" alt="QR code to pteroscillator.github.io">
-        <div class="about">
+        <a class="qr-link" href="https://pteroscillator.github.io/"><img src="pteroscillator-QRcode.svg" class="qr" width="160" height="160" alt="QR code to pteroscillator.github.io"></a>
+        <a class="btn" href="https://pteroscillator.github.io/">Home</a>
+
+        <div class="panel-section" id="reverbSection">
+            <div class="control-head with-button"><span class="label">Reverb</span><button class="btn-small" id="reverbSwitch" aria-label="Reverb" aria-pressed="false">Off</button></div>
+
+            <div class="control">
+                <div class="control-head"><label class="label" for="reverbAmount">Amount</label><span class="value" id="reverbAmountValue"></span></div>
+                <input type="range" id="reverbAmount" min="0" max="100" step="1" aria-label="Reverb amount">
+            </div>
+
+            <div class="control">
+                <div class="control-head"><label class="label" for="reverbDecay">Decay</label><span class="value" id="reverbDecayValue"></span></div>
+                <input type="range" id="reverbDecay" min="0" max="100" step="0.5" aria-label="Reverb decay">
+            </div>
+        </div>
+
+        <div class="panel-section about">
             <p>A ball bounces across a grid of squares, and every square it crosses lights up and plays a short tone.</p>
             <p>The tones are chosen at random, so a square never has a fixed note. The higher the square, the higher the tones can be: only low ones at the bottom, low and high ones at the top. Squares on the left are heard on the left, squares on the right on the right.</p>
             <p>Press Start to send the ball, then play along with the mouse. On a touch screen, you can use several fingers at once.</p>
-            <p>Speed changes the speed of the ball. The reverb puts the sound in a larger space.</p>
+            <p>The reverb puts the sound in a larger space.</p>
         </div>
 
-        <div class="control">
-            <div class="control-head"><span class="label">Speed</span><span class="value" id="speedValue">5</span></div>
-            <input type="range" id="speedSlider" min="1" max="25" value="5" step="1">
-        </div>
-
-        <div class="panel-section">
-            <button class="btn" id="reverbToggleBtn">Reverb: Off</button>
-
-            <div class="control">
-                <div class="control-head"><span class="label">Mix</span><span class="value" id="reverbMixValue">35%</span></div>
-                <input type="range" id="reverbMix" min="0" max="100" value="35" step="1">
+        <div class="panel-section credit">
+            <div>
+                <p>by pteroscillator</p>
+                <p>v1.1.0</p>
             </div>
-
-            <div class="control">
-                <div class="control-head"><span class="label">Decay</span><span class="value" id="reverbDecayValue">6.1s</span></div>
-                <input type="range" id="reverbDecay" min="0.1" max="10" value="6.1" step="0.1">
-            </div>
-
-            <div class="control">
-                <div class="control-head"><span class="label">Room</span><span class="value" id="reverbSizeValue">10</span></div>
-                <input type="range" id="reverbSize" min="1" max="10" value="10" step="1">
-            </div>
-        </div>
-
-        <div class="panel-section">
-            <button class="btn danger" id="resetBtn">Reset</button>
-            <a class="btn exit-link" href="https://pteroscillator.github.io/">Exit</a>
-            <p class="version">v1.0.0</p>
         </div>
     </div>
 
@@ -480,6 +496,7 @@
                 } catch (e) {}
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                 audioCtx.onstatechange = playPendingTone;
+                setupReverb();
             }
             // 'suspended', or 'interrupted' on iOS (call, lock screen)
             if (audioCtx.state !== 'running') {
@@ -504,14 +521,16 @@
         // Control values (hardcoded frequency range)
         const minFreq = 50;
         const maxFreq = 10000;
-        let ballSpeed = 5;
+        const ballSpeed = 5;
         let isRunning = false;
 
-        // Reverb parameters
-        let reverbEnabled = false;
-        let reverbMix = 0.35; // 0-1 (35% wet)
-        let reverbDecay = 6.1; // seconds
-        let reverbSize = 10; // 1-10
+        // Reverb
+        let reverbOn = false;   // off: silent, the sliders stay where they are
+        let reverbAmount = 35;  // 0 to 100
+        let reverbDecay = 56.5; // slider position, 4 s
+
+        // The decay slider: from 0.5 s to 20 s
+        const decaySeconds = () => 0.5 * Math.pow(40, reverbDecay / 100);
 
         // Squares grid
         const squareSize = 12;
@@ -636,36 +655,178 @@
 
         createSquaresGrid();
 
-        // Create reverb effect (algorithmic delay-based reverb)
-        function createReverb() {
-            // Create delay nodes for reverb taps
-            const numTaps = 6;
-            const delays = [];
-            const gains = [];
+        // ---------- Reverb (runs in an AudioWorklet, the same as in Shepard Tone) ----------
 
-            // Mix nodes
-            const dryGain = audioCtx.createGain();
-            const wetGain = audioCtx.createGain();
-            const reverbOutput = audioCtx.createGain();
+        function reverbModule() {
+            const ROOM = 1.15; // level of the reverb, so that it is as loud as the notes
 
-            // Create delay taps with varying times based on room size
-            for (let i = 0; i < numTaps; i++) {
-                const delay = audioCtx.createDelay(0.5); // longest tap: 0.39s
-                const gain = audioCtx.createGain();
+            // A room: 8 delays that feed each other through a Hadamard matrix. High notes fade faster than low ones, and the
+            // delays move very slightly, so that long pure notes stay even.
+            class Reverb {
+                constructor() {
+                    const samples = ms => Math.round(ms * sampleRate / 1000);
+                    this.size = 2;
+                    while (this.size < samples(145)) this.size *= 2;
+                    this.lines = [57.8, 67.1, 75.2, 85.5, 95.6, 109.1, 121.9, 136.8].map((ms, i) => ({
+                        data: new Float32Array(this.size), length: samples(ms), low: 0, turn: i / 8, rate: 0.11 + 0.037 * i
+                    }));
+                    this.smears = [[4.7, 7.9, 12.3, 19.1], [5.3, 8.3, 13.1, 17.9]].map(side => side.map(ms => ({
+                        data: new Float32Array(samples(ms)), at: 0
+                    })));
+                    this.swing = 0.0008 * sampleRate; // how far the delays move
+                    this.at = 0;
+                    this.cut = [0, 0];
+                    this.awake = false;
+                    this.quiet = 0;
+                    this.gain = new Float64Array(8);     // values at the end of the last block, and their change per sample
+                    this.gainStep = new Float64Array(8);
+                    this.damp = new Float64Array(8);
+                    this.dampStep = new Float64Array(8);
+                    this.level = 0;
+                    this.feed = 0;           // the sound fades into an empty room
+                    this.read = new Float64Array(8);
+                    this.drift = new Float64Array(8);
+                    this.x = new Float64Array(8);
+                }
 
-                // Delay times spread out based on room size
-                const baseDelay = (reverbSize / 10) * 0.05; // 0.005s to 0.05s
-                delay.delayTime.value = baseDelay * (i + 1) * (1 + Math.random() * 0.3);
+                clear() {
+                    this.lines.forEach(line => { line.data.fill(0); line.low = 0; });
+                    this.smears.forEach(side => side.forEach(s => s.data.fill(0)));
+                    this.cut = [0, 0];
+                    this.feed = 0;
+                    this.awake = false;
+                }
 
-                // Exponential decay for each tap
-                const decayFactor = Math.pow(0.5, i / (numTaps - 1));
-                gain.gain.value = decayFactor * (reverbDecay / 10);
+                // Adds the room to L and R; amount goes from amount0 to amount1 during the block
+                process(L, R, amount0, amount1, decay) {
+                    if (amount0 < 1e-4 && amount1 < 1e-4) {
+                        if (this.awake) this.clear();
+                        return;
+                    }
+                    const size = L.length, mask = this.size - 1, x = this.x, lines = this.lines;
+                    const first = !this.awake;
+                    this.awake = true;
+                    let loss = 0;
+                    for (let k = 0; k < 8; k++) {
+                        const line = lines[k], low = Math.pow(10, -3 * line.length / sampleRate / decay), high = Math.pow(low, 5);
+                        const damp = (1 - high / low) / (1 + high / low);
+                        if (first) {
+                            this.gain[k] = low;
+                            this.damp[k] = damp;
+                        }
+                        this.gainStep[k] = (low - this.gain[k]) / size;
+                        this.dampStep[k] = (damp - this.damp[k]) / size;
+                        loss += (1 - low * low) / 8;
+                        const swing = t => line.length + this.swing * Math.sin(2 * Math.PI * t), next = line.turn + line.rate * size / sampleRate;
+                        this.read[k] = swing(line.turn);
+                        this.drift[k] = (swing(next) - this.read[k]) / size;
+                        line.turn = next % 1;
+                    }
+                    const level = ROOM * Math.sqrt(loss);
+                    if (first) this.level = level;
+                    const levelStep = (level - this.level) / size, highpass = 1 - Math.exp(-2 * Math.PI * 60 / sampleRate);
+                    let peak = 0;
+                    for (let i = 0; i < size; i++) {
+                        const w = (i + 1) / size, a = (amount0 + (amount1 - amount0) * w) * Math.PI / 2;
 
-                delays.push(delay);
-                gains.push(gain);
+                        // Low cut, then four short all-pass delays on each side, to smear the attacks
+                        this.feed = Math.min(1, this.feed + 20 / sampleRate);
+                        const side = [L[i] * this.feed, R[i] * this.feed];
+                        for (let c = 0; c < 2; c++) {
+                            this.cut[c] += highpass * (side[c] - this.cut[c]);
+                            let v = side[c] - this.cut[c];
+                            for (const s of this.smears[c]) {
+                                const old = s.data[s.at], into = v + 0.6 * old;
+                                s.data[s.at] = into;
+                                v = old - 0.6 * into;
+                                if (++s.at === s.data.length) s.at = 0;
+                            }
+                            side[c] = v;
+                        }
+
+                        let left = 0, right = 0;
+                        for (let k = 0; k < 8; k++) {
+                            const line = lines[k], back = this.at - (this.read[k] + this.drift[k] * i) + this.size, j = Math.floor(back), f = back - j;
+                            const y = line.data[j & mask] * (1 - f) + line.data[(j + 1) & mask] * f;
+                            this.gain[k] += this.gainStep[k];
+                            this.damp[k] += this.dampStep[k];
+                            line.low = (1 - this.damp[k]) * y + this.damp[k] * line.low;
+                            x[k] = this.gain[k] * line.low;
+                            if (k & 1) right += k & 2 ? -y : y; else left += k & 2 ? -y : y;
+                        }
+                        for (let step = 1; step < 8; step *= 2) {
+                            for (let k = 0; k < 8; k++) {
+                                if (k & step) continue;
+                                const p = x[k], q = x[k + step];
+                                x[k] = p + q;
+                                x[k + step] = p - q;
+                            }
+                        }
+                        for (let k = 0; k < 8; k++) lines[k].data[this.at] = x[k] * 0.35355339 + side[k & 1] * 0.5;
+                        this.at = (this.at + 1) & mask;
+
+                        peak = Math.max(peak, Math.abs(left), Math.abs(right), Math.abs(side[0]));
+                        const dry = Math.cos(a), wet = Math.sin(a) * (this.level += levelStep);
+                        L[i] = L[i] * dry + left * wet;
+                        R[i] = R[i] * dry + right * wet;
+                    }
+                    // Fully rung out: empty it, very small numbers are slow to calculate
+                    this.quiet = peak < 1e-7 ? this.quiet + size : 0;
+                    if (this.quiet > sampleRate / 4) {
+                        this.clear();
+                        this.quiet = 0;
+                    }
+                }
             }
 
-            return { delays, gains, dryGain, wetGain, reverbOutput };
+            class Room extends AudioWorkletProcessor {
+                constructor(options) {
+                    super();
+                    this.reverb = new Reverb();
+                    this.goal = options.processorOptions;
+                    this.now = Object.assign({}, this.goal); // smoothed values
+                    this.port.onmessage = e => { this.goal = e.data; };
+                }
+
+                process(inputs, outputs) {
+                    const L = outputs[0][0], R = outputs[0][1], input = inputs[0], v = this.now, goal = this.goal;
+                    if (input.length) { // no channel at all while no tone sounds
+                        L.set(input[0]);
+                        R.set(input[1] || input[0]);
+                    }
+                    const soft = 1 - Math.exp(-L.length / sampleRate / 0.03), amount0 = v.amount;
+                    v.amount += (goal.amount - v.amount) * soft;
+                    v.decay *= Math.pow(goal.decay / v.decay, soft / 4); // slower, and even from short to long
+                    this.reverb.process(L, R, amount0, v.amount, v.decay);
+                    return true;
+                }
+            }
+
+            registerProcessor('room', Room);
+        }
+
+        let output = null; // all the tones go through here
+        let room = null;
+
+        const reverbGoal = () => ({ amount: reverbOn ? reverbAmount / 100 : 0, decay: decaySeconds() });
+
+        // The tones play without reverb until it is ready
+        async function setupReverb() {
+            output = audioCtx.createGain();
+            output.connect(audioCtx.destination);
+            try {
+                // A data address, not a blob: Chrome refuses a blob when the page is opened from the disk
+                await audioCtx.audioWorklet.addModule('data:text/javascript;charset=utf-8,' + encodeURIComponent('(' + reverbModule + ')();'));
+                room = new AudioWorkletNode(audioCtx, 'room', {
+                    channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2], processorOptions: reverbGoal()
+                });
+            } catch (e) {
+                document.getElementById('reverbSection').hidden = true; // old browser: no reverb
+                return;
+            }
+            output.disconnect();
+            output.connect(room);
+            room.connect(audioCtx.destination);
         }
 
         // One short tone for a square (ball, mouse or finger)
@@ -693,32 +854,8 @@
 
             oscillator.connect(gainNode);
 
-            if (reverbEnabled) {
-                // Create reverb for this sound
-                const reverb = createReverb();
-
-                // Dry path
-                reverb.dryGain.gain.value = 1 - reverbMix;
-                gainNode.connect(reverb.dryGain);
-                reverb.dryGain.connect(panNode);
-
-                // Wet path - connect to all delay taps
-                reverb.wetGain.gain.value = reverbMix;
-                gainNode.connect(reverb.wetGain);
-
-                reverb.delays.forEach((delay, i) => {
-                    reverb.wetGain.connect(delay);
-                    delay.connect(reverb.gains[i]);
-                    reverb.gains[i].connect(reverb.reverbOutput);
-                });
-
-                reverb.reverbOutput.connect(panNode);
-            } else {
-                // No reverb, direct connection
-                gainNode.connect(panNode);
-            }
-
-            panNode.connect(audioCtx.destination);
+            gainNode.connect(panNode);
+            panNode.connect(output);
 
             oscillator.start(audioCtx.currentTime);
             oscillator.stop(audioCtx.currentTime + duration);
@@ -796,47 +933,42 @@
         });
 
         // Control handlers
-        document.getElementById('speedSlider').addEventListener('input', (e) => {
-            ballSpeed = parseInt(e.target.value);
-            document.getElementById('speedValue').textContent = ballSpeed;
-
-            // Update ball velocity maintaining direction
-            const currentSpeed = Math.sqrt(ball.velocity.x ** 2 + ball.velocity.y ** 2);
-            if (currentSpeed > 0) {
-                const scale = ballSpeed / currentSpeed;
-                Body.setVelocity(ball, {
-                    x: ball.velocity.x * scale,
-                    y: ball.velocity.y * scale
-                });
-            }
-        });
-
         // Reverb controls
-        document.getElementById('reverbToggleBtn').addEventListener('click', () => {
-            reverbEnabled = !reverbEnabled;
-            const btn = document.getElementById('reverbToggleBtn');
-            btn.textContent = reverbEnabled ? 'Reverb: On' : 'Reverb: Off';
-            if (reverbEnabled) {
-                btn.classList.add('active');
-            } else {
-                btn.classList.remove('active');
-            }
+        const amountSlider = document.getElementById('reverbAmount');
+        const decaySlider = document.getElementById('reverbDecay');
+        const reverbSwitch = document.getElementById('reverbSwitch');
+
+        function showReverb() {
+            const seconds = decaySeconds();
+            reverbSwitch.textContent = reverbOn ? 'On' : 'Off';
+            reverbSwitch.classList.toggle('active', reverbOn);
+            reverbSwitch.setAttribute('aria-pressed', String(reverbOn));
+            document.getElementById('reverbAmountValue').textContent = reverbAmount;
+            document.getElementById('reverbDecayValue').textContent = seconds.toFixed(seconds < 10 ? 1 : 0) + ' s';
+        }
+
+        function updateReverb() {
+            showReverb();
+            if (room) room.port.postMessage(reverbGoal());
+        }
+
+        [amountSlider, decaySlider].forEach((slider) => {
+            slider.addEventListener('input', () => {
+                reverbAmount = parseFloat(amountSlider.value);
+                reverbDecay = parseFloat(decaySlider.value);
+                updateReverb();
+            });
         });
 
-        document.getElementById('reverbMix').addEventListener('input', (e) => {
-            reverbMix = parseInt(e.target.value) / 100;
-            document.getElementById('reverbMixValue').textContent = e.target.value + '%';
+        reverbSwitch.addEventListener('click', () => {
+            reverbOn = !reverbOn;
+            updateReverb();
         });
 
-        document.getElementById('reverbDecay').addEventListener('input', (e) => {
-            reverbDecay = parseFloat(e.target.value);
-            document.getElementById('reverbDecayValue').textContent = reverbDecay.toFixed(1) + 's';
-        });
-
-        document.getElementById('reverbSize').addEventListener('input', (e) => {
-            reverbSize = parseInt(e.target.value);
-            document.getElementById('reverbSizeValue').textContent = reverbSize;
-        });
+        // Firefox keeps old slider positions when the page is reloaded
+        amountSlider.value = reverbAmount;
+        decaySlider.value = reverbDecay;
+        showReverb();
 
         // Start engine (but paused initially)
         const runner = Runner.create({
@@ -939,12 +1071,6 @@
         updateBallPosition();
         maintainSpeed();
 
-        // Initialize slider display values
-        document.getElementById('speedValue').textContent = ballSpeed;
-        document.getElementById('reverbMixValue').textContent = Math.round(reverbMix * 100) + '%';
-        document.getElementById('reverbDecayValue').textContent = reverbDecay.toFixed(1) + 's';
-        document.getElementById('reverbSizeValue').textContent = reverbSize;
-
         // Menu panel: icon toggles, click outside or Escape closes
         const menuBtn = document.getElementById('menuBtn');
         const panel = document.getElementById('panel');
@@ -965,21 +1091,6 @@
 
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape' && !panel.hidden) setPanel(false);
-        });
-
-        // Reset: every slider back to its starting value, reverb off
-        const initialSliders = Array.from(panel.querySelectorAll('input[type="range"]')).map(function(input) {
-            return [input, input.value];
-        });
-
-        document.getElementById('resetBtn').addEventListener('click', function() {
-            initialSliders.forEach(function([input, value]) {
-                input.value = value;
-                input.dispatchEvent(new Event('input'));
-            });
-            if (reverbEnabled) {
-                document.getElementById('reverbToggleBtn').click();
-            }
         });
 
         // Resize: rebuild once the size has settled
